@@ -4,5 +4,9 @@ ssh-script.sh
 inflight.json
 inflight.json.tmp
 
-# Gateway API key for server/chat-proxy.mjs — never commit or serve it.
+# Gateway API key and personal-assistant credentials for server/chat-proxy.mjs
+# — never commit or serve them.
 .env
+# Compiled Landlock/seccomp wrapper for the personal assistant's run_code tool
+# (rebuilt from server/sandbox-exec.c on startup).
+server/sandbox-exec

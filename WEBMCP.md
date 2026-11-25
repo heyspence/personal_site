@@ -8,7 +8,7 @@ This is deliberately the opposite direction from Lab Chat: `lab-chat.js` makes t
 
 | Tool | What it does | Data source |
 | --- | --- | --- |
-| `get_live_lab_stats` | Live lab numbers: tok/s throughput, lifetime tokens/requests, cost vs API spend avoided, power, energy, GPU utilization, local/overflow routing, top models. No parameters | `GET https://llm.spencerheywood.com/api/usage` (same feed the stats panel polls) |
+| `get_live_lab_stats` | Live lab numbers: tok/s throughput, lifetime tokens/requests, cost vs API spend avoided, power, energy, GPU utilization, local/overflow routing, input-context lengths (median/p95), top models. No parameters | `GET https://llm.spencerheywood.com/api/usage` (same feed the stats panel polls) |
 | `ask_local_model` | Asks a question (`question`, required, ≤600 chars) of the LLM running on Spencer's hardware; returns its plain-text answer. Single-shot, max 512 output tokens | `POST /chat-proxy/v1/chat/completions` (same keyless path as Lab Chat) |
 | `navigate_to_section` | Smooth-scrolls to a page section (`section`, required enum: `live-stats`, `focus`, `experience`, `delivery-process`, `ai-lab`, `projects`, `capabilities`, `education`, `contact`) | DOM anchors in `index.html` |
 

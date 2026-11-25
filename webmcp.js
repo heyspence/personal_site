@@ -120,7 +120,7 @@
     const tools = [
         {
             name: "get_live_lab_stats",
-            description: "Fetch live stats for Spencer's self-hosted AI lab straight from his LLM gateway: decode throughput in tokens/sec (mean aggregate across concurrent streams, peak single-stream, 24-hour average), lifetime token and request totals, build cost vs hosted-API spend avoided, wall power draw, energy used, GPU utilization, the local-vs-api-overflow routing split, and the top serving models. Use this whenever asked about the lab's performance or any of those numbers — never quote them from memory.",
+            description: "Fetch live stats for Spencer's self-hosted AI lab straight from his LLM gateway: decode throughput in tokens/sec (mean aggregate across concurrent streams, peak single-stream, 24-hour average), lifetime token and request totals, build cost vs hosted-API spend avoided, wall power draw, energy used, GPU utilization, the local-vs-api-overflow routing split, prompt-cache performance (cache hit ratio, and input split into cached vs uncached vs no-telemetry tokens), input-context length distribution (median/p95/p99/max vs the configured context window, plus prompt-length buckets), and the top serving models. Use this whenever asked about the lab's performance or any of those numbers — never quote them from memory.",
             inputSchema: { type: "object", properties: {}, additionalProperties: false },
             execute: fetchLabStats
         },

@@ -16,6 +16,10 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { PersonalAuth } from "./personal-auth.mjs";
+import { createPersonalAssistant } from "./personal-assistant.mjs";
+import { sandboxStatus } from "./sandbox.mjs";
+
 // --- Configuration -----------------------------------------------------------
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -83,6 +87,178 @@ async function readBody(req) {
     return Buffer.concat(chunks);
 }
 
+function sendJson(res, status, payload, extraHeaders = {}) {
+    const body = JSON.stringify(payload);
+    res.writeHead(status, {
+        "Content-Type": "application/json",
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+        ...extraHeaders
+    });
+    res.end(body);
+}
+
+async function readJsonBody(req) {
+    const raw = await readBody(req);
+    if (raw.length === 0) return {};
+    try {
+        return JSON.parse(raw.toString("utf8"));
+    } catch {
+        throw Object.assign(new Error("Invalid JSON body"), { status: 400 });
+    }
+}
+
+// --- Personal assistant ------------------------------------------------------
+// Optional login for the site owner. The public Lab Chat widget above stays
+// anonymous; these routes are only reachable with a valid session cookie and
+// unlock general-purpose tools (web search, page fetch, sandboxed code).
+
+const PERSONAL_STATS_URL = `${LLM_UPSTREAM}/api/usage`;
+const personalAuth = new PersonalAuth({
+    username: process.env.PERSONAL_USERNAME,
+    passwordHash: process.env.PERSONAL_PASSWORD_HASH,
+    sessionSecret: process.env.PERSONAL_SESSION_SECRET
+});
+const personalAssistant = createPersonalAssistant({
+    llmUrl: `${LLM_UPSTREAM}/v1/chat/completions`,
+    apiKey: API_KEY,
+    model: process.env.PERSONAL_MODEL || "default",
+    statsUrl: PERSONAL_STATS_URL
+});
+
+function requirePersonalAccess(req) {
+    if (!personalAuth.isAvailable()) {
+        throw Object.assign(new Error("Personal login is not configured"), { status: 503 });
+    }
+    const session = personalAuth.sessionFromRequest(req);
+    if (!session) {
+        throw Object.assign(new Error("Not authenticated"), { status: 401 });
+    }
+    return session;
+}
+
+function requirePersonalPost(req) {
+    if (!personalAuth.originAllowed(req)) {
+        throw Object.assign(new Error("Origin not allowed"), { status: 403 });
+    }
+    if (!personalAuth.hasRequestMarker(req)) {
+        throw Object.assign(new Error("Missing request marker"), { status: 403 });
+    }
+}
+
+async function handlePersonalSession(req, res) {
+    if (!personalAuth.isAvailable()) {
+        sendJson(res, 200, { authenticated: false, available: false });
+        return;
+    }
+    const session = personalAuth.sessionFromRequest(req);
+    if (session) {
+        sendJson(res, 200, { authenticated: true, username: session.username, expiresAt: session.expiresAt });
+    } else {
+        sendJson(res, 401, { authenticated: false, available: true });
+    }
+}
+
+async function handlePersonalLogin(req, res) {
+    if (!personalAuth.isAvailable()) {
+        sendJson(res, 503, { error: "Personal login is not configured" });
+        return;
+    }
+    requirePersonalPost(req);
+
+    const key = personalAuth.clientKey(req);
+    const attempt = personalAuth.allowAttempt(key);
+    if (!attempt.allowed) {
+        sendJson(res, 429, { error: "Too many login attempts. Try again in a few minutes." });
+        return;
+    }
+
+    let body;
+    try {
+        body = await readJsonBody(req);
+    } catch (error) {
+        personalAuth.recordFailure(key);
+        sendJson(res, error.status || 400, { error: "Invalid request" });
+        return;
+    }
+
+    const username = String(body.username || "");
+    const password = String(body.password || "");
+    if (!personalAuth.verifyCredentials(username, password)) {
+        personalAuth.recordFailure(key);
+        sendJson(res, 401, { error: "Incorrect username or password" });
+        return;
+    }
+
+    personalAuth.recordSuccess(key);
+    const token = personalAuth.createSessionToken();
+    sendJson(res, 200, { authenticated: true, username: personalAuth.username }, {
+        "Set-Cookie": personalAuth.cookieHeader(req, token)
+    });
+}
+
+async function handlePersonalLogout(req, res) {
+    requirePersonalPost(req);
+    sendJson(res, 200, { authenticated: false }, {
+        "Set-Cookie": personalAuth.clearCookieHeader(req)
+    });
+}
+
+async function handlePersonalChat(req, res) {
+    const session = requirePersonalAccess(req);
+    requirePersonalPost(req);
+
+    let body;
+    try {
+        body = await readJsonBody(req);
+    } catch (error) {
+        sendJson(res, error.status || 400, { error: "Invalid request" });
+        return;
+    }
+
+    const controller = new AbortController();
+    let timedOut = false;
+    const timeout = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+    }, 115000); // stay under nginx's 120s proxy_read_timeout
+    req.socket.on("close", () => controller.abort());
+
+    try {
+        const result = await personalAssistant.run(body.messages, controller.signal);
+        sendJson(res, 200, { ...result, username: session.username });
+    } catch (error) {
+        if (timedOut || error.name === "AbortError") {
+            sendJson(res, 504, { error: "The personal assistant timed out. Try a smaller question." });
+        } else if (error.status === 429) {
+            sendJson(res, 429, { error: "The local model is busy right now. Give it a moment and try again." });
+        } else if (error.status >= 500) {
+            sendJson(res, 502, { error: "Could not reach the model backend. Try again in a few seconds." });
+        } else {
+            sendJson(res, 400, { error: error.message || "Invalid request" });
+        }
+    } finally {
+        clearTimeout(timeout);
+    }
+}
+
+async function handlePersonal(req, res, url) {
+    try {
+        if (url.pathname === "/personal/session") return await handlePersonalSession(req, res);
+        if (url.pathname === "/personal/login" && req.method === "POST") return await handlePersonalLogin(req, res);
+        if (url.pathname === "/personal/logout" && req.method === "POST") return await handlePersonalLogout(req, res);
+        if (url.pathname === "/personal/chat" && req.method === "POST") return await handlePersonalChat(req, res);
+        sendJson(res, 404, { error: "not found" });
+    } catch (error) {
+        const status = Number(error.status) || 500;
+        if (!res.headersSent) {
+            sendJson(res, status, { error: status >= 500 ? "Internal error" : (error.message || "Request failed") });
+        } else {
+            res.destroy();
+        }
+    }
+}
+
 async function proxy(req, res, targetUrl) {
     const startedAt = Date.now();
     const urlPath = targetUrl.split("/").slice(-2).join("/");
@@ -143,12 +319,24 @@ async function proxy(req, res, targetUrl) {
     }
 }
 
+const sandbox = sandboxStatus();
+if (sandbox.ready) {
+    console.log("[chat-proxy] code sandbox ready (Landlock + seccomp)");
+} else {
+    console.warn("[chat-proxy] code sandbox unavailable:", sandbox.error);
+}
+
 const server = createServer((req, res) => {
     const url = new URL(req.url, `http://${req.headers.host || "localhost"}`);
 
     if (url.pathname === "/healthz") {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ ok: true }));
+        return;
+    }
+
+    if (url.pathname.startsWith("/personal/")) {
+        handlePersonal(req, res, url);
         return;
     }
 

@@ -12,13 +12,13 @@
     <meta property="og:url" content="https://spencerheywood.com/">
     <meta property="og:site_name" content="Spencer Heywood">
     <meta property="og:title" content="Spencer Heywood | Software Systems Engineer — Practical AI &amp; Industrial Automation">
-    <meta property="og:description" content="Software Systems Engineer working across enterprise AI, industrial automation, software architecture, local LLM infrastructure, agentic systems, and production software.">
+    <meta property="og:description" content="Software Systems Engineer working across enterprise AI, industrial automation, software architecture, local LLM infrastructure, agentic systems, and production software."
     <meta property="og:image" content="https://spencerheywood.com/images/misc/spencer-heywood-headshot.png">
 
     <!-- Twitter -->
     <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:title" content="Spencer Heywood | Software Systems Engineer — Practical AI &amp; Industrial Automation">
-    <meta name="twitter:description" content="Software Systems Engineer working across enterprise AI, industrial automation, software architecture, local LLM infrastructure, agentic systems, and production software.">
+    <meta name="twitter:description" content="Software Systems Engineer working across enterprise AI, industrial automation, software architecture, local LLM infrastructure, agentic systems, and production software."
     <meta name="twitter:image" content="https://spencerheywood.com/images/misc/spencer-heywood-headshot.png">
 
     <!-- Structured data -->
@@ -42,7 +42,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="./index.css?v=20260913-lab-stats">
+    <link rel="stylesheet" href="./index.css?v=20261112-personal">
 </head>
 <body>
     <div class="body-container">
@@ -108,7 +108,7 @@
                                     <strong id="local-token-count" class="telemetry-number">&ndash;</strong>
                                     <span class="telemetry-unit">tokens processed</span>
                                 </span>
-                                <span id="local-token-count-a11y" class="sr-only">Connecting to the local token counter</span>
+                                <span id="local-token-count-a11y" class="sr-only">Connecting to the token counter</span>
                             </div>
                             <div class="telemetry-meta">
                                 <small id="telemetry-updated" class="telemetry-updated">Connecting to LLM gateway&hellip;</small>
@@ -120,7 +120,7 @@
                                 <span id="inflight-a11y" class="sr-only" aria-live="polite">Checking the local model&rsquo;s activity</span>
                             </div>
                         </div>
-                        <p class="telemetry-caption">Lifetime activity from models running on my own hardware. Ask the model below and watch the counter move.</p>
+                        <p class="telemetry-caption">Lifetime tokens through the lab&rsquo;s gateway &mdash; served locally first, with overflow to hosted APIs when the box saturates. Ask the model below and watch the counter move.</p>
                     </div>
 
                     <!-- ============================ SYSTEM ECONOMICS ============================ -->
@@ -132,17 +132,17 @@
 
                         <div class="kpi-band" role="group" aria-label="Key economics of the self-hosted lab">
                             <div class="kpi">
-                                <span class="kpi-label">API cost avoided <span class="info-tip" tabindex="0"><i aria-hidden="true">i</i><span class="info-pop" role="tooltip">Every lifetime token is valued at its own model&rsquo;s hosted list price (OpenRouter rates, Sep 2026) across the models actually served; local-only reranker and embedding models are excluded &mdash; they have no hosted equivalent. Prompt caching is priced in using each model&rsquo;s observed hosted hit-share (e.g. ~74% of qwen3.8-27b API traffic) at its list cache rate (~$0.09/MTok); locally served tokens are assumed to have seen the same ratio. An estimate, not invoices.</span></span>
+                                <span class="kpi-label">API cost avoided <span class="info-tip" tabindex="0"><i aria-hidden="true">i</i><span class="info-pop" role="tooltip">What all locally served tokens would have cost through commercial APIs at list prices, with the cache-aware discount applied &mdash; local rows inherit the observed hosted cache share. An estimate, not actual bills.</span></span></span>
                                 <span class="kpi-value" id="stat-cost-saved">&ndash;</span>
                                 <span class="kpi-sub" id="stat-cost-saved-sub">All tokens vs hosted list pricing</span>
                             </div>
                             <div class="kpi">
-                                <span class="kpi-label">Est. payback <span class="info-tip" tabindex="0"><i aria-hidden="true">i</i><span class="info-pop" role="tooltip">Days left to recoup the build at today&rsquo;s pace: ($14,000 setup &minus; net savings) &divide; daily net savings. Net = avoided API cost minus lifetime electricity, and service age counts from the first logged token (~Aug 2026). A projection &mdash; usage varies day to day.</span></span>
+                                <span class="kpi-label">Est. payback <span class="info-tip" tabindex="0"><i aria-hidden="true">i</i><span class="info-pop" role="tooltip">What&rsquo;s left of the $12,400 build divided by today&rsquo;s net daily savings (API cost avoided minus electricity), counting from when it started serving.</span></span></span>
                                 <span class="kpi-value" id="stat-payback">&ndash;</span>
-                                <span class="kpi-sub" id="stat-payback-sub">$14,000 build vs net savings</span>
+                                <span class="kpi-sub" id="stat-payback-sub">$12,400 build vs net savings</span>
                             </div>
                             <div class="kpi">
-                                <span class="kpi-label">GPU utilization <span class="info-tip" tabindex="0"><i aria-hidden="true">i</i><span class="info-pop" role="tooltip">Share of the window with the GPU actively generating: wall-clock union of local request intervals, so concurrent streams count once. Window is the last 30 days capped by available history (~23 days now); time spent on API-overflow requests isn&rsquo;t counted.</span></span>
+                                <span class="kpi-label">GPU utilization <span class="info-tip" tabindex="0"><i aria-hidden="true">i</i><span class="info-pop" role="tooltip">How much of the last month the local GPU has been busy &mdash; shared work counts once, and requests that overflowed to APIs don&rsquo;t count.</span></span></span>
                                 <span class="kpi-value" id="stat-util">&ndash;</span>
                                 <span class="kpi-sub" id="stat-util-sub">Busy time &middot; last 30 days</span>
                             </div>
@@ -165,8 +165,25 @@
                                         <span class="stat-seg stat-seg-input" id="stat-io-input"></span>
                                         <span class="stat-seg stat-seg-output" id="stat-io-output"></span>
                                     </div>
-                                    <p class="stat-detail-line" id="stat-io-label">Input/output split pending</p>
+                                    <p class="stat-detail-line stat-hot" id="stat-io-label">Input/output split pending</p>
                                     <p class="stat-detail-line"><span id="stat-requests">&ndash;</span> requests &middot; <span id="stat-overflow-tokens">&ndash;</span> tokens overflowed to the API</p>
+                                </div>
+                            </details>
+
+                            <details class="stat-details">
+                                <summary>
+                                    <span class="stat-details-title">Prompt cache</span>
+                                    <span class="stat-details-value" id="stat-cache-ratio">&ndash;</span>
+                                    <span class="stat-details-caret" aria-hidden="true"></span>
+                                </summary>
+                                <div class="stat-details-body">
+                                    <div class="stat-bar" role="img" id="stat-cache-bar" aria-label="Cached versus uncached versus unobserved input split">
+                                        <span class="stat-seg stat-seg-cached" id="stat-cache-cached"></span>
+                                        <span class="stat-seg stat-seg-uncached" id="stat-cache-uncached"></span>
+                                        <span class="stat-seg stat-seg-unobserved" id="stat-cache-unobserved"></span>
+                                    </div>
+                                    <p class="stat-detail-line stat-hot" id="stat-cache-label">Cache split pending</p>
+                                    <p class="stat-detail-line stat-cache-note" id="stat-cache-note">Local rows carry no cache telemetry &mdash; they inherit the observed hosted hit share for cost.</p>
                                 </div>
                             </details>
 
@@ -178,8 +195,8 @@
                                 </summary>
                                 <div class="stat-details-body">
                                     <p class="stat-detail-line" id="stat-energy-line">Energy totals pending</p>
-                                    <p class="stat-detail-line" id="stat-power-lifetime">Lifetime cost so far: &ndash;</p>
-                                    <p class="stat-detail-line" id="stat-power-w">~500W average draw at 3 concurrent streams</p>
+                                    <p class="stat-detail-line stat-hot" id="stat-power-lifetime">Lifetime cost so far: &ndash;</p>
+                                    <p class="stat-detail-line" id="stat-power-w">~500W estimated average draw under load</p>
                                     <p class="stat-detail-line" id="stat-net-line">Net of power: &ndash;</p>
                                 </div>
                             </details>
@@ -192,10 +209,32 @@
                                 </summary>
                                 <div class="stat-details-body">
                                     <div class="stat-tps">
-                                        <div class="stat-tps-cell"><span class="stat-tps-value" id="stat-tps-peak-inner">&ndash;</span><span class="stat-tps-label">Peak</span></div>
+                                        <div class="stat-tps-cell"><span class="stat-tps-value stat-hot" id="stat-tps-peak-inner">&ndash;</span><span class="stat-tps-label">Peak</span></div>
                                         <div class="stat-tps-cell"><span class="stat-tps-value" id="stat-tps-avg">&ndash;</span><span class="stat-tps-label">24h avg</span></div>
-                                        <div class="stat-tps-cell"><span class="stat-tps-value" id="stat-tps-mean">&ndash;</span><span class="stat-tps-label">Lifetime mean</span></div>
+                                        <div class="stat-tps-cell"><span class="stat-tps-value" id="stat-tps-mean">&ndash;</span><span class="stat-tps-label">Busy avg</span></div>
                                     </div>
+                                    <p class="stat-detail-line" id="stat-ctx-line" hidden>Input context &middot; median <span id="stat-ctx-median">&ndash;</span>, p95 <span id="stat-ctx-p95">&ndash;</span></p>
+                                </div>
+                            </details>
+
+                            <details class="stat-details">
+                                <summary>
+                                    <span class="stat-details-title">Context length &middot; tokens per request</span>
+                                    <span class="stat-details-value" id="stat-ctx-window">&ndash;</span>
+                                    <span class="stat-details-caret" aria-hidden="true"></span>
+                                </summary>
+                                <div class="stat-details-body">
+                                    <div class="stat-tps stat-tps-4" role="group" aria-label="Prompt length percentiles">
+                                        <div class="stat-tps-cell"><span class="stat-tps-value" id="stat-ctx2-median">&ndash;</span><span class="stat-tps-label">Median</span></div>
+                                        <div class="stat-tps-cell"><span class="stat-tps-value" id="stat-ctx2-p95">&ndash;</span><span class="stat-tps-label">P95</span></div>
+                                        <div class="stat-tps-cell"><span class="stat-tps-value" id="stat-ctx2-p99">&ndash;</span><span class="stat-tps-label">P99</span></div>
+                                        <div class="stat-tps-cell"><span class="stat-tps-value" id="stat-ctx2-max">&ndash;</span><span class="stat-tps-label">Max</span></div>
+                                    </div>
+                                    <p class="stat-detail-line" id="stat-ctx-window-line">Configured window pending</p>
+                                    <div class="stat-ctx-buckets" id="stat-ctx-buckets" hidden>
+                                        <div class="stat-ctx-buckets-head" aria-hidden="true"><span>Bucket</span><span>Requests</span><span>Input tokens</span></div>
+                                    </div>
+                                    <p class="stat-detail-line" id="stat-ctx-buckets-note" hidden>Share per bucket &middot; requests / input tokens</p>
                                 </div>
                             </details>
 
@@ -211,7 +250,7 @@
                                             <span class="stat-model-rank" aria-hidden="true">01</span>
                                             <span class="stat-model-name" id="stat-model-0-name">&ndash;</span>
                                             <span class="stat-model-bar"><i id="stat-model-0-bar"></i></span>
-                                            <span class="stat-model-meta"><b id="stat-model-0-tokens">&ndash;</b><em id="stat-model-0-pct">&ndash;</em></span>
+                                            <span class="stat-model-meta"><b class="stat-hot" id="stat-model-0-tokens">&ndash;</b><em id="stat-model-0-pct">&ndash;</em></span>
                                         </li>
                                         <li class="stat-model-row" id="stat-model-1-row">
                                             <span class="stat-model-rank" aria-hidden="true">02</span>
@@ -230,14 +269,14 @@
                             </details>
                         </div>
 
-                        <p class="lab-stats-footnote">Cost estimates value each token at that model&rsquo;s own hosted list price, not invoices &middot; power is plug-measured at 3 concurrent streams &middot; aggregates refresh every minute</p>
+                        <p class="lab-stats-footnote">Cost estimates value each token at that model&rsquo;s own hosted list price, not invoices &middot; power draw is an estimate under load &middot; throughput figures count generated output tokens only, prompts excluded &middot; aggregates refresh every minute</p>
                     </div>
 
                     <div class="lab-chat">
                         <button type="button" class="lab-chat-toggle" id="lab-chat-toggle" aria-expanded="false" aria-controls="lab-chat-body">
                             <span class="lab-chat-copy">
                                 <strong class="lab-chat-title">Ask Spencer&rsquo;s local model</strong>
-                                <span class="lab-chat-hint">Ask about my experience, projects, or AI lab—or send me an email from the chat.</span>
+                                <span class="lab-chat-hint">Ask about my experience, projects, or AI lab—check the live stats, or send me an email from the chat.</span>
                             </span>
                             <span class="lab-chat-action" aria-hidden="true">
                                 <span class="lab-chat-action-closed">Open chat</span>
@@ -246,10 +285,15 @@
                             <span class="lab-chat-caret" aria-hidden="true"></span>
                         </button>
                         <div class="lab-chat-body" id="lab-chat-body" hidden>
+                            <div class="lab-chat-modes" id="lab-chat-modes" role="group" aria-label="Chat mode" hidden>
+                                <button type="button" data-mode="public">Site guide</button>
+                                <button type="button" data-mode="personal">Personal assistant</button>
+                            </div>
                             <div class="lab-chat-starters" role="group" aria-label="Suggested questions">
                                 <button type="button" data-prompt="What kind of work does Spencer do?">Current experience</button>
                                 <button type="button" data-prompt="Tell me about Spencer's AI systems lab.">AI systems lab</button>
                                 <button type="button" data-prompt="What did Spencer build at SERVO?">SERVO project</button>
+                                <button type="button" data-prompt="What's the system's aggregate tok/s?">Live lab stats</button>
                             </div>
                             <ol class="lab-chat-log" id="lab-chat-log" role="log" aria-live="polite" aria-label="Conversation with Spencer's local model" tabindex="0"></ol>
                             <form class="lab-chat-form" id="lab-chat-form">
@@ -490,7 +534,6 @@
                 <div class="additional-work">
                     <a href="https://dashdoor.spencerheywood.com" target="_blank" rel="noopener">DashDoor</a>
                     <a href="https://nugget-rush.spencerheywood.com" target="_blank" rel="noopener">Nugget Rush</a>
-                    <a href="https://home-keeper.com" target="_blank" rel="noopener">Home Keeper</a>
                     <a href="https://www.howtobuildyourownhome.com/" target="_blank" rel="noopener">HowToBuildYourOwnHome.com</a>
                     <a href="https://www.smilewizard.com/" target="_blank" rel="noopener">SmileWizard.com</a>
                 </div>
@@ -587,12 +630,31 @@
                     <a class="icon linkedin-icon" href="https://www.linkedin.com/in/spencer-heywood/" aria-label="LinkedIn profile" target="_blank" rel="noopener"></a>
                     <a class="icon github-icon" href="https://github.com/heyspence" aria-label="GitHub profile" target="_blank" rel="noopener"></a>
                 </div>
-                <p class="copyright">&copy; 2026 Spencer Heywood</p>
+                <p class="copyright">&copy; 2026 Spencer Heywood<span class="footer-sep" aria-hidden="true"> &middot; </span><button type="button" class="footer-login" id="personal-login-open">Personal login</button></p>
             </section>
         </main>
     </div>
-    <script src="./index.js?v=20260913-lab-stats" defer></script>
-    <script src="./lab-chat.js?v=20260913-chat-open" defer></script>
+
+    <dialog id="personal-login-dialog" class="personal-dialog" aria-labelledby="personal-login-title">
+        <form id="personal-login-form" class="personal-login-form" novalidate>
+            <button type="button" class="personal-dialog-close" id="personal-login-close" aria-label="Close dialog">&times;</button>
+            <p class="personal-dialog-kicker">PRIVATE ACCESS</p>
+            <h2 id="personal-login-title" class="personal-dialog-title">Personal assistant</h2>
+            <p class="personal-dialog-copy">Log in to unlock general-purpose chat with web search, page reading, and a code sandbox. This mode is private to you; chat history isn&rsquo;t stored.</p>
+
+            <label class="personal-field-label" for="personal-username">Username</label>
+            <input type="text" id="personal-username" name="username" autocomplete="username" autocapitalize="off" spellcheck="false" required>
+
+            <label class="personal-field-label" for="personal-password">Password</label>
+            <input type="password" id="personal-password" name="password" autocomplete="current-password" required>
+
+            <p id="personal-login-status" class="personal-login-status" role="status" aria-live="polite"></p>
+            <button type="submit" class="btn btn-primary personal-login-submit">Log in</button>
+        </form>
+    </dialog>
+
+    <script src="./index.js?v=20261105-role-gate" defer></script>
+    <script src="./lab-chat.js?v=20261112-personal" defer></script>
     <!-- WebMCP (W3C): vendored polyfill first, then this page's tools. See WEBMCP.md -->
     <script src="./vendor/webmcp-polyfill.js?v=20260918-webmcp" defer></script>
     <script src="./webmcp.js?v=20260918-webmcp" defer></script>

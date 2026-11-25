@@ -1,4 +1,7 @@
-// Live local-token counter for the inference console in index.html.
+// Live lifetime-token counter for the inference console in index.html.
+// Reads total_tokens from the gateway's /api/tokens — the server-computed
+// lifetime sum across every route (local models plus API overflow), so no
+// client-side model-tag list can drift out of sync with the lineup.
 // The public endpoint is cached server-side, so normal polling follows that
 // cache window. Chat requests temporarily enable faster reconciliation polls
 // so visitors can see their activity land in the lifetime total.
@@ -16,32 +19,61 @@ const INFLIGHT_API_URL = "/inflight.json";
 const INFLIGHT_POLL_INTERVAL_MS = 5000;
 const INFLIGHT_REQUEST_TIMEOUT_MS = 8000;
 
-// Only model tags served by Spencer's own hardware contribute to this total.
-// Rotate this list when the local model lineup changes (tags are the bare
-// client-facing names from agentgateway virtualModels). Unknown tags read 0.
-const LOCAL_MODEL_TAGS = [
-    "qwen3.8-flash-next@iq4_xs",
-    "qwen3.8-27b",
-    "gemma-4-12b-qat",
-    "default"
-];
-
-function localTokenTotal(data) {
-    if (!data || typeof data.by_model !== "object" || data.by_model === null) {
+function tokenTotal(data) {
+    if (!data || typeof data !== "object" || data === null) {
         throw new Error("Invalid token response");
     }
 
-    const total = LOCAL_MODEL_TAGS.reduce((sum, tag) => {
-        const value = Number(data.by_model[tag]) || 0;
-        return sum + value;
-    }, 0);
-
+    const total = Number(data.total_tokens);
     if (!Number.isFinite(total) || total < 0) {
-        throw new Error("Invalid local token total");
+        throw new Error("Invalid token total");
     }
 
     return Math.round(total);
 }
+
+// ============================ ROLE TITLE DATE GATE ============================
+// "AI Solutions Architect" goes live on 2026-11-09, the day Spencer's BEUMER
+// promotion takes effect. Until then index.html ships the current title; this
+// flips every visible spot plus the social/SEO tags for each visitor once their
+// local date reaches 11/9. After it passes: commit the new title directly into
+// index.html and lab-chat.js (.tu-index.html.patch / .tu-lab-chat.patch hold the
+// canonical strings) and delete this block.
+
+(function initRoleTitleGate() {
+    if (Date.now() < new Date(2026, 10, 9).getTime()) return;
+
+    const title = "AI Solutions Architect";
+    const description = "AI Solutions Architect working across enterprise AI, industrial automation, software architecture, local LLM infrastructure, agentic systems, and production software.";
+
+    const roleTitleEl = document.querySelector(".current-role-block .role-title");
+    if (roleTitleEl) roleTitleEl.textContent = title;
+
+    const beumerRoleEl = Array.from(document.querySelectorAll(".exp-role")).find((el) => {
+        const head = el.closest(".exp-head");
+        return head !== null && head.querySelector("h3")?.textContent.trim() === "BEUMER Group";
+    });
+    if (beumerRoleEl) beumerRoleEl.textContent = title;
+
+    document.querySelectorAll('meta[property="og:title"], meta[name="twitter:title"]').forEach((el) => {
+        el.setAttribute("content", `Spencer Heywood | ${title} — Practical AI & Industrial Automation`);
+    });
+    document.querySelectorAll('meta[property="og:description"], meta[name="twitter:description"]').forEach((el) => {
+        el.setAttribute("content", description);
+    });
+
+    const schemaEl = document.querySelector('script[type="application/ld+json"]');
+    if (schemaEl) {
+        try {
+            const person = JSON.parse(schemaEl.textContent);
+            person.jobTitle = title;
+            person.description = description;
+            schemaEl.textContent = JSON.stringify(person, null, 4);
+        } catch (error) {
+            console.warn("[role-title] could not update structured data:", error.message);
+        }
+    }
+})();
 
 (function initLabTelemetry() {
     const countEl = document.getElementById("local-token-count");
@@ -89,7 +121,7 @@ function localTokenTotal(data) {
 
         countEl.replaceChildren(fragment);
         if (accessibleCountEl) {
-            accessibleCountEl.textContent = `${formatted} local AI tokens processed`;
+            accessibleCountEl.textContent = `${formatted} lifetime tokens processed`;
         }
         shownFormatted = formatted;
     }
@@ -161,7 +193,7 @@ function localTokenTotal(data) {
             latestPayloadTimestamp = payloadTimestamp;
         }
 
-        const value = localTokenTotal(data);
+        const value = tokenTotal(data);
         lastServerValue = value;
         lastPayload = data;
 
@@ -301,11 +333,11 @@ function localTokenTotal(data) {
 
 // Live "active streams" gauge for the inference console (visitor-facing
 // wording; internally this is the in-flight generation count).
-// A loop on the LLM box rewrites /inflight.json with the number of established
-// connections to the LM Studio backend — the same figure `llm-limit` prints —
-// plus the qwen-limited gate's limit_conn cap, rendered as one dot per slot.
-// Direct (unlimited) routes for other models count too, so a full row does not
-// by itself mean the gate is rejecting anything.
+// A loop on the LLM box rewrites /inflight.json with the vLLM running-request
+// count read from vLLM's Prometheus /metrics (vllm:num_requests_running),
+// plus the max_concurrent cap, rendered as one dot per slot. Requests that
+// queue rather than run are counted separately, so a full row does not by
+// itself mean the backend is rejecting anything.
 
 (function initInflightGauge() {
     const indicatorEl = document.getElementById("inflight-indicator");
@@ -419,8 +451,12 @@ function localTokenTotal(data) {
 const USAGE_API_URL = "https://llm.spencerheywood.com/api/usage";
 const USAGE_POLL_INTERVAL_MS = 60000;
 const USAGE_REQUEST_TIMEOUT_MS = 8000;
-const FALLBACK_SETUP_COST_USD = 14000;
-const POWER_RATE_USD_PER_KWH = 0.14; // household rate used for the power cost estimate
+const FALLBACK_SETUP_COST_USD = 12400;
+const POWER_RATE_USD_PER_KWH = 0.05; // current household rate (applies to all kWh after the snapshot below)
+// Rate change snapshot (2026-11-14): lifetime usage up to this point stays priced at the old rate.
+const POWER_RATE_SNAPSHOT_KWH = 137.2;        // lifetime kWh at the moment of the rate change
+const POWER_RATE_SNAPSHOT_USD_PER_KWH = 0.14; // previous rate applied to the snapshot kWh
+const POWER_COST_SNAPSHOT_USD = POWER_RATE_SNAPSHOT_KWH * POWER_RATE_SNAPSHOT_USD_PER_KWH; // $19.21 locked in
 
 (function initLabStats() {
     const statsEl = document.getElementById("lab-stats");
@@ -454,6 +490,23 @@ const POWER_RATE_USD_PER_KWH = 0.14; // household rate used for the power cost e
     const tpsPeakInnerEl = $("stat-tps-peak-inner");
     const tpsAvgEl = $("stat-tps-avg");
     const tpsMeanEl = $("stat-tps-mean");
+    const ctxLineEl = $("stat-ctx-line");
+    const ctxMedianEl = $("stat-ctx-median");
+    const ctxP95El = $("stat-ctx-p95");
+    const cacheRatioEl = $("stat-cache-ratio");
+    const cacheBarEl = $("stat-cache-bar");
+    const cacheCachedEl = $("stat-cache-cached");
+    const cacheUncachedEl = $("stat-cache-uncached");
+    const cacheUnobservedEl = $("stat-cache-unobserved");
+    const cacheLabelEl = $("stat-cache-label");
+    const ctxWindowEl = $("stat-ctx-window");
+    const ctxWindowLineEl = $("stat-ctx-window-line");
+    const ctx2MedianEl = $("stat-ctx2-median");
+    const ctx2P95El = $("stat-ctx2-p95");
+    const ctx2P99El = $("stat-ctx2-p99");
+    const ctx2MaxEl = $("stat-ctx2-max");
+    const ctxBucketsEl = $("stat-ctx-buckets");
+    const ctxBucketsNoteEl = $("stat-ctx-buckets-note");
     const topModelEl = $("stat-top-model");
     const modelRows = [0, 1, 2].map((index) => ({
         row: $(`stat-model-${index}-row`),
@@ -513,9 +566,9 @@ const POWER_RATE_USD_PER_KWH = 0.14; // household rate used for the power cost e
     // Payback at real per-model rates lands in the months-to-years range; pick
     // a readable unit — days under ~3 months, then months, then years.
     function formatDays(days) {
-        if (days > 730) return `~${Math.round(days / 365.25)} yrs`;
+        if (days > 730) return `~${trimNum(days / 365.25)} yrs`;
         if (days > 90) return `~${Math.round(days / 30.44)} mo`;
-        return `~${days} days`;
+        return `~${trimNum(days)} days`;
     }
 
     function setText(el, text) {
@@ -552,7 +605,7 @@ const POWER_RATE_USD_PER_KWH = 0.14; // household rate used for the power cost e
 
         // Lifetime tokens, input/output split, request count.
         const totalTokens = num(tokens.total);
-        if (totalTokens != null) setText(tokensTotalEl, formatCompact(totalTokens));
+        if (totalTokens != null) setText(tokensTotalEl, `${formatCompact(totalTokens)} tok`);
 
         const inputTokens = num(tokens.input);
         const outputTokens = num(tokens.output);
@@ -570,21 +623,44 @@ const POWER_RATE_USD_PER_KWH = 0.14; // household rate used for the power cost e
         const requests = num(lifetime.requests);
         if (requests != null) setText(requestsEl, formatCompact(requests));
 
+        // Prompt cache: hit ratio over rows with cache telemetry, plus the
+        // cached / uncached / unobserved split of lifetime input. cached +
+        // uncached + unobserved == input, so the three segments tile the bar.
+        const cachedInput = num(tokens.cached_input);
+        const uncachedInput = num(tokens.uncached_input);
+        const unobservedInput = num(tokens.cache_unobserved_input);
+        const inputSplit = (cachedInput || 0) + (uncachedInput || 0) + (unobservedInput || 0);
+        if (inputSplit > 0) {
+            const cachedPct = ((cachedInput || 0) / inputSplit) * 100;
+            const uncachedPct = ((uncachedInput || 0) / inputSplit) * 100;
+            setBar(cacheCachedEl, cachedPct);
+            setBar(cacheUncachedEl, uncachedPct);
+            setBar(cacheUnobservedEl, 100 - cachedPct - uncachedPct);
+            setText(cacheLabelEl, `${Math.round(cachedPct)}% cached \u00b7 ${formatCompact(cachedInput || 0)} \u2014 ${Math.round(uncachedPct)}% uncached \u00b7 ${formatCompact(uncachedInput || 0)} \u2014 ${Math.round(100 - cachedPct - uncachedPct)}% no telemetry \u00b7 ${formatCompact(unobservedInput || 0)}`);
+            if (cacheBarEl) {
+                cacheBarEl.setAttribute("aria-label", `Input split: ${Math.round(cachedPct)} percent cached, ${Math.round(uncachedPct)} percent uncached, ${Math.round(100 - cachedPct - uncachedPct)} percent with no cache telemetry`);
+            }
+        }
+        const cacheHitRatio = num(lifetime.cache_hit_ratio);
+        if (cacheHitRatio != null) setText(cacheRatioEl, `${trimNum(Math.min(cacheHitRatio, 1) * 100)}% hit rate`);
+
         const overflowTokens = num(lifetime.api_overflow_tokens);
         if (overflowTokens != null) setText(overflowTokensEl, formatCompact(overflowTokens));
 
-        // Electricity: frontend calc = lifetime kWh \u00d7 house rate.
+        // Electricity: frontend calc = snapshot cost at the old rate + kWh since \u00d7 current rate.
         const kwh = num(energy.kwh_lifetime);
-        const powerCost = kwh != null ? kwh * POWER_RATE_USD_PER_KWH : null;
+        const powerCost = kwh != null
+            ? POWER_COST_SNAPSHOT_USD + Math.max(0, kwh - POWER_RATE_SNAPSHOT_KWH) * POWER_RATE_USD_PER_KWH
+            : null;
         if (kwh != null) {
             setText(energyLineEl, `${Math.round(kwh).toLocaleString("en-US")} kWh lifetime \u00b7 $${POWER_RATE_USD_PER_KWH.toFixed(2)}/kWh`);
         }
         const avgW = num(power.average_w);
-        if (avgW != null) setText(powerWEl, `~${Math.round(avgW)}W average draw at 3 concurrent streams`);
+        if (avgW != null) setText(powerWEl, `~${Math.round(avgW)}W estimated average draw under load`);
         // Headline is the cost per generating hour at the measured draw; the
         // lifetime total moves into the breakdown body.
         const costPerHour = avgW != null ? (avgW / 1000) * POWER_RATE_USD_PER_KWH : null;
-        if (costPerHour != null) setText(powerCostEl, formatUsdFine(costPerHour));
+        if (costPerHour != null) setText(powerCostEl, `${formatUsdFine(costPerHour)}/hr`);
         if (powerCost != null) setText(powerLifetimeEl, `Lifetime cost so far: ${formatUsd(powerCost)}`);
 
         // Avoided hosted spend.
@@ -596,9 +672,14 @@ const POWER_RATE_USD_PER_KWH = 0.14; // household rate used for the power cost e
         const refModel = typeof cost.reference_model === "string" && cost.reference_model
             ? cost.reference_model
             : null;
-        setText(costSavedSubEl, refNote || (refModel
+        let costSub = refNote || (refModel
             ? `All tokens vs ${refModel} list pricing`
-            : "All tokens vs hosted list pricing"));
+            : "All tokens vs hosted list pricing");
+        // Long-context uplift is a sub-component already inside api_cost_saved_usd,
+        // not an addition — surface it only when the gateway reports it.
+        const longCtxUplift = num(cost.long_context_uplift_usd);
+        if (longCtxUplift != null) costSub += ` \u00b7 incl. ${formatUsd(longCtxUplift)} long-context uplift`;
+        setText(costSavedSubEl, costSub);
 
         // Net savings after power (frontend calc).
         if (saved != null && powerCost != null) {
@@ -618,10 +699,10 @@ const POWER_RATE_USD_PER_KWH = 0.14; // household rate used for the power cost e
             const dailySavings = netSavings / daysInService;
             if (dailySavings > 0) {
                 if (netSavings >= budget) {
-                    setText(paybackEl, formatDays(Math.max(1, Math.round(budget / dailySavings))));
+                    setText(paybackEl, formatDays(Math.max(1, budget / dailySavings)));
                     setText(paybackSubEl, "Paid for itself, net of power");
                 } else {
-                    const remaining = Math.ceil((budget - netSavings) / dailySavings);
+                    const remaining = (budget - netSavings) / dailySavings;
                     const recovered = Math.min(99, Math.round((netSavings / budget) * 100));
                     setText(paybackEl, formatDays(remaining));
                     setText(paybackSubEl, `To break even \u00b7 ${recovered}% of the build recovered`);
@@ -651,9 +732,10 @@ const POWER_RATE_USD_PER_KWH = 0.14; // household rate used for the power cost e
             }
         }
 
-        // Throughput — the headline is lifetime mean, the sustained picture of
-        // what one person's workload actually moves; single-stream peak decode
-        // stays in the breakdown for reference.
+        // Throughput — the headline is the local aggregate while the GPU is
+        // generating (output tokens / busy seconds over the gateway window);
+        // single-stream peak and the idle-included 24h average stay in the
+        // breakdown for reference.
         const peak = num(throughput.peak_tok_s);
         if (peak != null) setText(tpsPeakInnerEl, formatTokS(peak));
         const avg24h = num(throughput.avg_24h_tok_s);
@@ -662,7 +744,77 @@ const POWER_RATE_USD_PER_KWH = 0.14; // household rate used for the power cost e
         if (mean != null) setText(tpsMeanEl, formatTokS(mean));
         // Fallback to peak keeps the box filled before started_at is known.
         const headlineTps = mean != null ? mean : peak;
-        if (headlineTps != null) setText(tpsPeakEl, `${formatTokS(headlineTps)}/s`);
+        if (headlineTps != null) setText(tpsPeakEl, `${formatTokS(headlineTps)} tok/s`);
+
+        // Input context per request over the gateway's window — longer prompts
+        // decode slower per token, so this line explains why single-request
+        // speed varies around the busy average. Hidden until it has data.
+        const context = data.context || {};
+        const ctxMedian = num(context.median_input_tokens);
+        const ctxP95 = num(context.p95_input_tokens);
+        const ctxP99 = num(context.p99_input_tokens);
+        const ctxMax = num(context.max_input_tokens);
+        const ctxWindow = num(context.window_tokens);
+        if (ctxLineEl && (ctxMedian != null || ctxP95 != null)) {
+            ctxLineEl.hidden = false;
+            if (ctxMedian != null) setText(ctxMedianEl, formatCompact(ctxMedian));
+            if (ctxP95 != null) setText(ctxP95El, formatCompact(ctxP95));
+        }
+
+        // Dedicated "Context length" card: the configured window plus the full
+        // percentile set, with any absent figure left at its "—" placeholder.
+        if (ctxWindow != null) setText(ctxWindowEl, `${formatCompact(ctxWindow)} window`);
+        else if (ctxP95 != null) setText(ctxWindowEl, `${formatCompact(ctxP95)} p95`);
+        else if (ctxMedian != null) setText(ctxWindowEl, `${formatCompact(ctxMedian)} median`);
+        if (ctxMedian != null) setText(ctx2MedianEl, formatCompact(ctxMedian));
+        if (ctxP95 != null) setText(ctx2P95El, formatCompact(ctxP95));
+        if (ctxP99 != null) setText(ctx2P99El, formatCompact(ctxP99));
+        if (ctxMax != null) setText(ctx2MaxEl, formatCompact(ctxMax));
+        if (ctxWindow != null) {
+            if (ctxP95 != null) {
+                const pctOfWindow = Math.round((ctxP95 / ctxWindow) * 100);
+                setText(ctxWindowLineEl, `Configured window ${formatCompact(ctxWindow)} \u00b7 p95 reaches ${pctOfWindow}% of it`);
+            } else {
+                setText(ctxWindowLineEl, `Configured window ${formatCompact(ctxWindow)} tokens`);
+            }
+        }
+
+        // Bucket distribution of prompt lengths. Rebuild rows on each render;
+        // the static head row lives in the HTML and is left in place.
+        const buckets = Array.isArray(context.buckets) ? context.buckets : [];
+        if (ctxBucketsEl) {
+            ctxBucketsEl.querySelectorAll(".stat-ctx-bucket-row").forEach((row) => row.remove());
+        }
+        if (buckets.length > 0) {
+            if (ctxBucketsEl) ctxBucketsEl.hidden = false;
+            if (ctxBucketsNoteEl) ctxBucketsNoteEl.hidden = false;
+            buckets.forEach((bucket) => {
+                if (!bucket || typeof bucket !== "object" || !ctxBucketsEl) return;
+                const row = document.createElement("div");
+                row.className = "stat-ctx-bucket-row";
+
+                const labelEl = document.createElement("span");
+                labelEl.className = "stat-ctx-bucket-label";
+                labelEl.textContent = typeof bucket.label === "string" && bucket.label ? bucket.label : "\u2014";
+
+                const barWrap = document.createElement("span");
+                barWrap.className = "stat-ctx-bucket-bar";
+                const barEl = document.createElement("i");
+                barEl.style.width = `${Math.max(0, Math.min(100, num(bucket.share_of_requests_percent) || 0))}%`;
+                barWrap.appendChild(barEl);
+
+                const reqShare = num(bucket.share_of_requests_percent);
+                const tokShare = num(bucket.share_of_input_tokens_percent);
+                const meta = document.createElement("span");
+                meta.className = "stat-ctx-bucket-meta";
+                meta.textContent = `${reqShare != null ? trimNum(reqShare) + "%" : "\u2014"} req \u00b7 ${tokShare != null ? trimNum(tokShare) + "%" : "\u2014"} in`;
+
+                row.appendChild(labelEl);
+                row.appendChild(barWrap);
+                row.appendChild(meta);
+                ctxBucketsEl.appendChild(row);
+            });
+        }
 
         // Top models.
         const models = Array.isArray(data.top_models) ? data.top_models.slice(0, 3) : [];

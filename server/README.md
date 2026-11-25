@@ -88,5 +88,87 @@ curl -s https://spencerheywood.com/chat-proxy/healthz
   and scrubbed out of all git history (2026-09 rewrite), so make sure it is
   revoked (and rotated) in AgentGateway — that's what makes the new key an
   actual fix rather than a cosmetic one.
-- The proxy only forwards the two chat paths; every other path is a 404, so it
-  can't be used as a tunnel to `/api/usage`, `/inflight.json`, etc.
+- The proxy only *forwards* the two upstream chat paths (`/v1/chat/completions`
+  and `/mcp/*`); every other forwarded path is a 404, so it can't be used as a
+  tunnel to `/api/usage`, `/inflight.json`, etc. The private personal-assistant
+  routes under `/personal/*` are handled locally (see below) and never touch the
+  upstream gateway without the key.
+
+## Personal assistant (owner-only login)
+
+The public Lab Chat widget stays anonymous. On top of it, `chat-proxy.mjs` now
+serves a private, general-purpose assistant for the site owner, reachable only
+with a valid session cookie. It is tucked behind a "Personal login" link in the
+page footer and reuses the same chat GUI (a mode switch appears once logged in).
+
+### What it can do
+
+The tool loop runs **server-side** in `personal-assistant.mjs`, so the browser
+only ever sends conversation text — no keys, no tool execution client-side:
+
+- `web_search` — public web search (Bing + Wikipedia merged; DuckDuckGo as a
+  last resort). See `personal-tools.mjs`.
+- `fetch_url` — fetch and read a public page. SSRF-guarded: http/https only,
+  ports 80/443 only, DNS resolved and every address checked against private /
+  reserved ranges before the request is made (redirects re-checked per hop).
+- `run_code` — run short Python or JavaScript in a sandbox (`sandbox.mjs`).
+- `get_lab_stats` — the same live `/api/usage` feed the public panel uses.
+
+### Authentication
+
+Credentials are **never** shipped to the browser and never committed:
+
+- The password is stored as a scrypt hash in `.env` (gitignored). Generate it
+  with `PERSONAL_PASSWORD='...' node server/hash-password.mjs`.
+- A successful login sets an HMAC-signed, `HttpOnly`, `SameSite=Strict` cookie
+  (`personal_session`) scoped to `/chat-proxy/personal`. The signing secret is
+  `PERSONAL_SESSION_SECRET` in `.env` (generate with `openssl rand -base64 48`).
+- Login attempts are rate-limited per IP (5 / 15 min, then a 15-min block).
+- POSTs require an `Origin` that matches the host plus an `X-Personal-Request: 1`
+  header, which blocks cross-site form/fetch CSRF.
+
+`.env` keys for this feature (see `.env.example`):
+
+```sh
+PERSONAL_USERNAME=spencerheywood
+PERSONAL_PASSWORD_HASH=scrypt$...   # from hash-password.mjs
+PERSONAL_SESSION_SECRET=<random>    # openssl rand -base64 48
+PERSONAL_MODEL=default              # optional; gateway virtual model to use
+```
+
+If any of these are missing, the personal routes return `503` and the footer
+link simply does nothing — the public site is unaffected.
+
+### The code sandbox (`run_code`)
+
+`sandbox.mjs` compiles `sandbox-exec.c` (with the system `gcc`) on first use and
+runs each snippet through it. Before exec, the wrapper applies:
+
+- **Landlock** allow-listing for the filesystem — only the system runtime
+  (`/usr`, `/lib`, a few specific `/etc` files) plus its own scratch dir under
+  `$TMPDIR`. The repo, `~`, and `.env` are not readable.
+- **Landlock TCP rules + a seccomp filter** that rejects `socket()` /
+  `socketpair()`, so sandboxed code has no network at all (the web tools above
+  are the only internet path).
+- rlimits for CPU, address space, file size, open files and processes.
+
+If `gcc` is unavailable or Landlock isn't supported on the kernel, code
+execution is disabled (the tool reports an error) rather than falling back to an
+unsandboxed child process. The proxy also enforces a wall-clock timeout and kills
+the whole process group. This is a pragmatic local sandbox for short calculations,
+not a container — treat it as "untrusted code that can't read your files or the
+network," not a hard security boundary against a determined attacker on the same
+box.
+
+### nginx
+
+The personal endpoint caps itself at ~115 s to stay under the existing 120 s
+`proxy_read_timeout`, so no config change is required. If you raise the tool
+budget in `personal-assistant.mjs`, also raise that timeout:
+
+```nginx
+location /chat-proxy/ {
+    proxy_pass http://127.0.0.1:8791/;
+    proxy_read_timeout 300s;   # was 120s
+}
+```
