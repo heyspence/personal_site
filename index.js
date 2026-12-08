@@ -899,3 +899,111 @@ const POWER_COST_SNAPSHOT_USD = POWER_RATE_SNAPSHOT_KWH * POWER_RATE_SNAPSHOT_US
 
     runScheduledPoll();
 })();
+
+// ============================ LIVE PULSE STRIP ============================
+// A compact visitor-facing slice of the /live dashboard, rendered inside the
+// lab console: current phase (IDLE / PREFILLING / DECODING), aggregate
+// generation rate, per-stream decode rate, and time-to-first-token. Fed by
+// GET /api/live (site-stats service, 2 s server-side TTL); polled on a
+// slower rhythm than the full dashboard because this page is public. The
+// strip stays hidden until the first good sample and is hidden again after
+// repeated failures, so the portfolio never shows a strip of dead numbers.
+
+(function initLiveStrip() {
+    const stripEl = document.getElementById("live-strip");
+    if (!stripEl) return;
+    const phaseEl = document.getElementById("live-phase");
+    const genEl = document.getElementById("live-gen");
+    const decodeEl = document.getElementById("live-decode");
+    const ttftEl = document.getElementById("live-ttft");
+
+    const LIVE_STRIP_URL = "/api/live";
+    const LIVE_STRIP_POLL_MS = 5000;   // public page: gentle rhythm
+    const LIVE_STRIP_TIMEOUT_MS = 6000;
+    const LIVE_STRIP_FAIL_LIMIT = 3;
+
+    let pollTimer = null;
+    let pollInFlight = false;
+    let failCount = 0;
+
+    function set(el, value, formatter) {
+        if (!el) return;
+        el.textContent = (value === null || value === undefined || Number.isNaN(value))
+            ? "\u2013" : formatter(value);
+    }
+
+    function phaseFor(data) {
+        const streams = data.streams || {};
+        const thru = data.throughput || {};
+        const running = streams.running;
+        const gen = thru.generation_tok_s;
+        const prefill = thru.prefill_tok_s;
+        const genActive = gen !== null && gen !== undefined && gen > 0;
+        // running is instantaneous, rates are interval averages — either can
+        // lag a stream start/finish between scrapes; treat both as activity.
+        if (!running && !genActive) return { text: "IDLE", cls: "is-idle" };
+        if (genActive) {
+            if (prefill !== null && prefill !== undefined && prefill > gen) {
+                return { text: "PREFILLING", cls: "is-prefill" };
+            }
+            return { text: "DECODING", cls: "is-decode" };
+        }
+        return { text: "ACTIVE", cls: "" };
+    }
+
+    function render(data) {
+        failCount = 0;
+        stripEl.hidden = false;
+        const thru = data.throughput || {};
+        const phase = phaseFor(data);
+        phaseEl.textContent = phase.text;
+        phaseEl.className = "live-strip-phase" + (phase.cls ? " " + phase.cls : "");
+        // Idle swaps the metric cells for the standby line at equal height.
+        stripEl.classList.toggle("is-idle", phase.cls === "is-idle");
+        set(genEl, thru.generation_tok_s, (v) => v.toFixed(1));
+        set(decodeEl, thru.decode_tok_s_per_stream, (v) => v.toFixed(0));
+        set(ttftEl, thru.ttft_ms, (v) => v.toFixed(0));
+    }
+
+    function markFailed() {
+        failCount += 1;
+        if (failCount >= LIVE_STRIP_FAIL_LIMIT) stripEl.hidden = true;
+    }
+
+    async function poll() {
+        if (pollInFlight || document.hidden) return;
+        pollInFlight = true;
+        const controller = new AbortController();
+        const timeout = window.setTimeout(() => controller.abort(), LIVE_STRIP_TIMEOUT_MS);
+        try {
+            const response = await fetch(`${LIVE_STRIP_URL}?ts=${Date.now()}`, {
+                cache: "no-store",
+                signal: controller.signal,
+            });
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            render(await response.json());
+        } catch (error) {
+            markFailed();
+        } finally {
+            window.clearTimeout(timeout);
+            pollInFlight = false;
+        }
+    }
+
+    function schedule(delay) {
+        window.clearTimeout(pollTimer);
+        if (document.hidden) return;
+        pollTimer = window.setTimeout(run, delay);
+    }
+    async function run() {
+        await poll();
+        schedule(LIVE_STRIP_POLL_MS);
+    }
+
+    document.addEventListener("visibilitychange", () => {
+        if (document.hidden) window.clearTimeout(pollTimer);
+        else schedule(0);
+    });
+
+    run();
+})();

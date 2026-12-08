@@ -172,3 +172,30 @@ location /chat-proxy/ {
     proxy_read_timeout 300s;   # was 120s
 }
 ```
+
+## Per-message perf footer (TTFT / decode tok-s)
+
+The Lab Chat widget shows a small mono footer under the **most recent**
+assistant message: `first token N ms · N tok/s · N tokens`. Exactly one
+footer exists at a time — rendering a new answer removes the previous one.
+
+How it works:
+
+- `llm-stream.mjs` is the shared SSE client. It asks the gateway for
+  `stream: true` (+ `stream_options.include_usage`), timestamps the first
+  generated delta (TTFT) and the first→last delta span, and reassembles the
+  deltas back into the plain-JSON shape the widget already parses. vLLM on
+  this stack spells reasoning deltas `delta.reasoning` (not
+  `reasoning_content`); both count as generation for the measurements, only
+  `content` goes into the displayed message.
+- Public mode: `chat-proxy.mjs` routes `POST /v1/chat/completions` through
+  `streamChatCompletion` and attaches the measurements as `perf` on the JSON
+  response. Everything else stays a byte-for-byte pass-through.
+- Personal mode: `personal-assistant.mjs` calls the model through the same
+  module; `run()` returns `perf` from the final answer round.
+- `lab-chat.js` renders `data.perf` via `addPerfFooter()`; missing fields
+  are skipped, missing `perf` renders no footer.
+
+Note: `tok/s` is `usage.completion_tokens / decode span`, so on reasoning
+models it includes reasoning tokens — it is generation throughput, not
+visible-text-only speed.

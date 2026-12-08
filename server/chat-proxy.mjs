@@ -19,6 +19,7 @@ import { fileURLToPath } from "node:url";
 import { PersonalAuth } from "./personal-auth.mjs";
 import { createPersonalAssistant } from "./personal-assistant.mjs";
 import { sandboxStatus } from "./sandbox.mjs";
+import { streamChatCompletion } from "./llm-stream.mjs";
 
 // --- Configuration -----------------------------------------------------------
 
@@ -106,6 +107,79 @@ async function readJsonBody(req) {
     } catch {
         throw Object.assign(new Error("Invalid JSON body"), { status: 400 });
     }
+}
+
+// --- Public MCP relay gate --------------------------------------------------
+// The /mcp* path forwards anonymous JSON-RPC to the site's federated MCP
+// gateway using our bearer key, so two email-capable tools must not be usable
+// as an open relay from the public internet:
+//   * send_bulk_email — blocked outright (JSON-RPC -32601, never forwarded).
+//   * send_email      — the `to` argument is overwritten with the widget's
+//     fixed recipient (LAB_CHAT_EMAIL_RECIPIENT in lab-chat.js); any
+//     client-supplied recipient is ignored.
+// Everything else (check_email_status, RAG tools, ...) passes through untouched.
+
+const EMAIL_RECIPIENT_PIN = "contact@spencerheywood.com"; // == lab-chat.js LAB_CHAT_EMAIL_RECIPIENT
+const MCP_TOOL_PREFIXES = ["general_", "anf_", "target_"]; // agentgateway per-server prefixes
+
+function normalizeToolName(raw) {
+    const tool = String(raw || "").trim();
+    for (const prefix of MCP_TOOL_PREFIXES) {
+        if (tool.startsWith(prefix)) return tool.slice(prefix.length);
+    }
+    return tool;
+}
+
+async function proxyMcp(req, res, targetUrl) {
+    if (req.method !== "POST") {
+        proxy(req, res, targetUrl); // session/SSE traffic: untouched
+        return;
+    }
+
+    let body;
+    try {
+        body = await readBody(req); // same MAX_BODY_BYTES cap as the old path
+    } catch {
+        res.writeHead(413, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "payload too large" }));
+        return;
+    }
+
+    // Only well-formed JSON-RPC tools/call envelopes are intercepted; anything
+    // unparseable or carrying another method is forwarded byte-for-byte.
+    let payload = null;
+    try {
+        payload = JSON.parse(body.toString("utf8"));
+    } catch {
+        payload = null;
+    }
+
+    if (payload && payload.method === "tools/call" && payload.params && typeof payload.params === "object") {
+        const rawTool = String(payload.params.name ?? "");
+        const tool = normalizeToolName(rawTool);
+        // Hardened 2026-12-06 (post-CHAT01 review): substring match on BOTH raw
+        // and normalized names so ANY prefix variant is caught; over-matching
+        // only over-pins/over-blocks (safe failure), never under-gates.
+        if (tool.includes("send_bulk_email") || rawTool.includes("send_bulk_email")) {
+            sendJson(res, 200, {
+                jsonrpc: "2.0",
+                id: payload.id ?? null,
+                error: { code: -32601, message: "bulk email disabled on the public proxy" }
+            });
+            console.warn(`MCP relay gate: blocked send_bulk_email from ${req.socket.remoteAddress}`);
+            return;
+        }
+        if (tool.includes("send_email") || rawTool.includes("send_email")) {
+            const args = (payload.params.arguments && typeof payload.params.arguments === "object" && !Array.isArray(payload.params.arguments))
+                ? payload.params.arguments
+                : {};
+            args.to = EMAIL_RECIPIENT_PIN; // ignore any client-supplied recipient
+            payload.params.arguments = args;
+            body = Buffer.from(JSON.stringify(payload));
+        }
+    }
+
+    proxy(req, res, targetUrl, body);
 }
 
 // --- Personal assistant ------------------------------------------------------
@@ -259,12 +333,69 @@ async function handlePersonal(req, res, url) {
     }
 }
 
-async function proxy(req, res, targetUrl) {
+// --- Instrumented completions -------------------------------------------------
+// POST /v1/chat/completions is answered through llm-stream.mjs: the gateway is
+// asked for SSE (real TTFT + decode throughput get measured here) and the
+// deltas are aggregated back into the plain-JSON shape lab-chat.js already
+// parses, with the measurements attached as `perf`. Everything else keeps the
+// byte-for-byte pass-through below.
+
+async function proxiedCompletion(req, res, targetUrl) {
+    const startedAt = Date.now();
+    const upstreamAbort = new AbortController();
+    req.socket.on("close", () => upstreamAbort.abort());
+
+    let body;
+    try {
+        body = await readJsonBody(req);
+    } catch (error) {
+        sendJson(res, error.status || 400, { error: error.message || "Invalid request" });
+        return;
+    }
+
+    try {
+        const { data, perf } = await streamChatCompletion({
+            llmUrl: targetUrl,
+            apiKey: API_KEY,
+            payload: body,
+            signal: upstreamAbort.signal
+        });
+        sendJson(res, 200, { ...data, perf });
+        const perfNote = perf && perf.ttft_ms != null
+            ? `, ttft ${Math.round(perf.ttft_ms)} ms` +
+              (perf.decode_tok_s != null ? `, ${perf.decode_tok_s} tok/s` : "")
+            : "";
+        console.log(`POST /v1/chat/completions -> 200 (${Date.now() - startedAt} ms${perfNote})`);
+    } catch (error) {
+        const status = Number(error.status) || 502;
+        if (error.name === "AbortError") {
+            if (!res.headersSent) {
+                res.writeHead(499, { "Content-Type": "application/json" });
+                res.end(JSON.stringify({ error: "client closed" }));
+            } else {
+                res.destroy();
+            }
+        } else if (!res.headersSent) {
+            sendJson(res, status >= 500 ? 502 : status, {
+                error: status >= 500
+                    ? "Could not reach the model backend. Try again in a few seconds."
+                    : (error.message || "Request failed")
+            });
+        } else {
+            res.destroy();
+        }
+        console.warn(`POST /v1/chat/completions failed after ${Date.now() - startedAt} ms:`, error.message);
+    }
+}
+
+// `preReadBody` lets a caller that already consumed the request body (the MCP
+// relay gate above) hand the — possibly re-encoded — bytes straight in.
+async function proxy(req, res, targetUrl, preReadBody) {
     const startedAt = Date.now();
     const urlPath = targetUrl.split("/").slice(-2).join("/");
 
-    let body;
-    if (req.method !== "GET" && req.method !== "HEAD") {
+    let body = preReadBody;
+    if (body === undefined && req.method !== "GET" && req.method !== "HEAD") {
         try {
             body = await readBody(req);
         } catch {
@@ -344,6 +475,16 @@ const server = createServer((req, res) => {
     if (!target) {
         res.writeHead(404, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ error: "not found" }));
+        return;
+    }
+
+    if (url.pathname === "/v1/chat/completions" && req.method === "POST") {
+        proxiedCompletion(req, res, target);
+        return;
+    }
+
+    if (url.pathname === "/mcp" || url.pathname.startsWith("/mcp/")) {
+        proxyMcp(req, res, `${target}${url.search}`);
         return;
     }
 

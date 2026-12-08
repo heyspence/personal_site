@@ -4,6 +4,7 @@
 // and returns one final answer plus a list of tool events for the UI.
 
 import { PERSONAL_TOOLS, executeTool } from "./personal-tools.mjs";
+import { streamChatCompletion } from "./llm-stream.mjs";
 
 const DEFAULT_MODEL = "default";
 const MAX_TOOL_ROUNDS = 25;
@@ -126,6 +127,10 @@ function cleanReply(content) {
 }
 
 export function createPersonalAssistant({ llmUrl, apiKey, model = DEFAULT_MODEL, statsUrl }) {
+    // Perf of the most recent model call (the final answer round's numbers
+    // end up here); surfaced on run()'s result for the chat UI footer.
+    let lastPerf = null;
+
     async function callCompletion(messages, options = {}, signal) {
         const { withTools = true, toolChoice = "auto" } = options;
         const payloadObject = {
@@ -142,27 +147,18 @@ export function createPersonalAssistant({ llmUrl, apiKey, model = DEFAULT_MODEL,
             payloadObject.tool_choice = toolChoice;
             payloadObject.parallel_tool_calls = false;
         }
-        const payload = JSON.stringify(payloadObject);
-
-        return withTimeout(signal, UPSTREAM_TIMEOUT_MS, (upstreamSignal) => {
-            return fetch(llmUrl, {
-                method: "POST",
-                headers: {
-                    "Content-Type": "application/json",
-                    "Authorization": `Bearer ${apiKey}`
-                },
-                signal: upstreamSignal,
-                body: payload
-            }).then(async (response) => {
-                if (!response.ok) {
-                    const text = await response.text().then((body) => body.slice(0, 300)).catch(() => "");
-                    const error = new Error(`HTTP ${response.status}${text ? `: ${text}` : ""}`);
-                    error.status = response.status;
-                    throw error;
-                }
-                return response.json();
-            });
-        });
+        // Streamed upstream and aggregated back to plain JSON (llm-stream.mjs)
+        // so the real TTFT / decode rate can be measured for the chat footer.
+        return withTimeout(signal, UPSTREAM_TIMEOUT_MS, (upstreamSignal) =>
+            streamChatCompletion({
+                llmUrl,
+                apiKey,
+                payload: payloadObject,
+                signal: upstreamSignal
+            }).then(({ data, perf }) => {
+                if (perf) lastPerf = perf;
+                return data;
+            }));
     }
 
     async function run(messages, signal) {
@@ -271,7 +267,7 @@ export function createPersonalAssistant({ llmUrl, apiKey, model = DEFAULT_MODEL,
             }
         }
 
-        return { reply, usage: totalUsage, tool_events: events };
+        return { reply, usage: totalUsage, tool_events: events, perf: lastPerf };
     }
 
     return { run };

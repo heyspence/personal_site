@@ -99,9 +99,13 @@ export class PersonalAuth {
     }
 
     clientKey(req) {
-        return String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "unknown")
-            .split(",")[0]
-            .trim();
+        // Key on X-Real-IP ONLY. nginx (sites-available/spencerheywood.com.conf)
+        // overwrites X-Real-IP and X-Forwarded-For with $remote_addr on every
+        // proxied request, and this proxy binds loopback-only, so the socket
+        // address is authoritative whenever no trusted proxy is in front.
+        // X-Forwarded-For is never trusted: clients can set it, and its
+        // leftmost entry is attacker-chosen (rate-limit bypass).
+        return String(req.headers["x-real-ip"] || req.socket.remoteAddress || "unknown").trim();
     }
 
     allowAttempt(key) {

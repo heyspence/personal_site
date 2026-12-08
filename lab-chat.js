@@ -204,6 +204,25 @@ const LAB_CHAT_BUSY_RETRY_DELAY_MS = 2000;
         usageEl.hidden = !message;
     }
 
+    // Per-message perf footer (TTFT + decode rate + output tokens), shown on
+    // the most recent assistant message only: rendering a new one removes the
+    // previous footer so exactly one is ever visible.
+    function addPerfFooter(li, perf) {
+        for (const old of logEl.querySelectorAll(".lab-msg-perf")) old.remove();
+        if (!perf) return;
+        const parts = [];
+        if (perf.ttft_ms != null) parts.push(`first token ${Math.round(perf.ttft_ms)} ms`);
+        if (perf.decode_tok_s != null) parts.push(`${perf.decode_tok_s.toFixed(1)} tok/s`);
+        if (perf.output_tokens != null) {
+            parts.push(`${Number(perf.output_tokens).toLocaleString("en-US")} tokens`);
+        }
+        if (parts.length === 0) return;
+        const foot = document.createElement("div");
+        foot.className = "lab-msg-perf";
+        foot.textContent = parts.join(" · ");
+        li.appendChild(foot);
+    }
+
     function addToolStatus(message) {
         const status = addMessage("tool", message);
         status.li.classList.add("lab-msg-tool");
@@ -700,7 +719,8 @@ const LAB_CHAT_BUSY_RETRY_DELAY_MS = 2000;
             while (histories.personal.length > 16) histories.personal.splice(0, 2);
 
             if (typing.li.isConnected) typing.li.remove();
-            addMessage("assistant", reply);
+            const answer = addMessage("assistant", reply);
+            addPerfFooter(answer.li, data.perf);
 
             const totalTokens = Math.max(0, Number(data.usage && data.usage.total_tokens) || 0);
             setUsageStatus(totalTokens > 0
@@ -804,7 +824,8 @@ const LAB_CHAT_BUSY_RETRY_DELAY_MS = 2000;
             while (histories.public.length > LAB_CHAT_MAX_TURNS * 2) histories.public.splice(0, 2);
 
             if (typing.li.isConnected) typing.li.remove();
-            addMessage("assistant", reply);
+            const answer = addMessage("assistant", reply);
+            addPerfFooter(answer.li, data.perf);
             setUsageStatus(totalTokens > 0
                 ? `This answer processed ${totalTokens.toLocaleString("en-US")} tokens locally · syncing the lifetime counter…`
                 : "Answer generated locally · syncing the lifetime counter…");

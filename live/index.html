@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Live Inference View | Spencer Heywood</title>
+    <meta name="description" content="Live per-stream view of Spencer's self-hosted local LLM inference: prefill/decode phase, throughput, KV cache, and active streams.">
+    <meta name="robots" content="noindex">
+    <link rel="canonical" href="https://spencerheywood.com/live">
+
+    <link rel="icon" href="https://spencerheywood.com/images/apple-touch-icon.png">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --ink: #1b262a;
+            --steel: #5c6d72;
+            --line: #cbd6d6;
+            --line-dark: #a3b3b3;
+            --paper: #f4f7f6;
+            --panel: #e8eeed;
+            --pine: #17352f;
+            --pine-deep: #0e2622;
+            --accent: #0f8a6c;
+            --accent-strong: #0b7059;
+            --mint: #8fd9bd;
+            --white: #ffffff;
+            --mono: 'IBM Plex Mono', monospace;
+            --sans: 'Manrope', sans-serif;
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            min-height: 100vh;
+            background:
+                linear-gradient(rgba(27, 53, 46, .04) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(27, 53, 46, .04) 1px, transparent 1px),
+                var(--paper);
+            background-size: 32px 32px;
+            color: var(--ink);
+            font-family: var(--sans);
+            -webkit-font-smoothing: antialiased;
+        }
+        .wrap { max-width: 1080px; margin: 0 auto; padding: 28px 20px 60px; }
+        .masthead {
+            display: flex; align-items: baseline; justify-content: space-between;
+            gap: 16px; flex-wrap: wrap;
+            border-bottom: 1px solid var(--line-dark); padding-bottom: 14px; margin-bottom: 26px;
+        }
+        .wordmark { font-family: var(--mono); font-weight: 600; font-size: 15px; letter-spacing: .14em; color: var(--ink); text-decoration: none; }
+        .wordmark span { color: var(--accent); }
+        .back-link { font-size: 13px; color: var(--steel); text-decoration: none; border-bottom: 1px solid transparent; }
+        .back-link:hover { color: var(--ink); border-bottom-color: var(--accent); }
+
+        h1 { font-size: 24px; font-weight: 800; letter-spacing: -.01em; margin-bottom: 4px; }
+        .sub { color: var(--steel); font-size: 13.5px; margin-bottom: 22px; max-width: 70ch; }
+
+        .console {
+            position: relative;   /* exit ghosts lift to absolute over it */
+            background: linear-gradient(160deg, var(--pine) 0%, var(--pine-deep) 100%);
+            border: 1px solid var(--pine);
+            border-radius: 10px;
+            color: #eef4f0;
+            box-shadow: 0 14px 38px rgba(15, 38, 33, .18);
+            overflow: hidden;
+        }
+        .console-head {
+            display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+            padding: 12px 18px; border-bottom: 1px solid rgba(238, 244, 240, .12);
+            font-family: var(--mono); font-size: 11px; letter-spacing: .12em;
+        }
+        .live-dot { width: 8px; height: 8px; border-radius: 50%; background: rgba(238,244,240,.25); display: inline-block; }
+        .console.is-live .live-dot { background: var(--mint); box-shadow: 0 0 8px rgba(143,217,189,.9); animation: pulse 1.6s ease-out infinite; }
+        .console.is-offline .live-dot { background: #d98f8f; box-shadow: none; animation: none; }
+        /* Offline: dim everything last-known so stale values read as stale. */
+        .console.is-offline .metric .value,
+        .console.is-offline .slot-free,
+        .console.is-offline .stream-card { opacity: .5; transition: opacity .3s ease; }
+        @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(143,217,189,.55);} 70% { box-shadow: 0 0 0 7px rgba(143,217,189,0);} 100% { box-shadow: 0 0 0 0 rgba(143,217,189,0);} }
+        .phase { margin-left: auto; padding: 3px 9px; border-radius: 3px; font-size: 10.5px; font-weight: 600; letter-spacing: .12em; background: rgba(238,244,240,.08); color: rgba(238,244,240,.75); }
+        .phase.is-prefill { background: rgba(240, 196, 122, .16); color: #f0c47a; }
+        .phase.is-decode { background: rgba(143,217,189,.16); color: var(--mint); }
+
+        .metrics {
+            display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+            gap: 1px; background: rgba(238,244,240,.10);
+        }
+        /* Padding gap between stacked consoles (fleet telemetry, gateway host). */
+        .console + .console { margin-top: 14px; }
+        .metric { background: transparent; padding: 14px 18px 13px; }
+        .metric .label { font-family: var(--mono); font-size: 9.5px; letter-spacing: .14em; color: rgba(238,244,240,.55); margin-bottom: 6px; }
+        .metric .value { font-family: var(--mono); font-size: 21px; font-weight: 600; color: #eef4f0; }
+        .metric .value small { font-size: 11px; font-weight: 500; color: rgba(238,244,240,.55); margin-left: 3px; white-space: nowrap; }
+        /* Nested notes get their own tidy line, never a mid-phrase wrap. */
+        #m-itl, #m-host-load-note { display: block; margin: 3px 0 0; }
+        .metric .value.dim { color: rgba(238,244,240,.35); }
+
+        /* Stream slots: a static grid of capacity cells. Free cells sit calm
+           and dim; occupied cells populate with the stream card (identity +
+           phase chip, token ticker when a stream tap reports counts, progress
+           track, meta). Throttled cells (index >= effective cap) hatch. */
+        .slots-section { padding: 12px 18px 14px; border-bottom: 1px solid rgba(238, 244, 240, .10); }
+        .slots-head {
+            display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap;
+            font-family: var(--mono); font-size: 9.5px; letter-spacing: .14em;
+            color: rgba(238, 244, 240, .55); margin-bottom: 10px;
+        }
+        .slots-mode { color: rgba(238, 244, 240, .55); letter-spacing: .1em; }
+        .tap-pill {
+            padding: 2px 7px; border-radius: 3px; font-size: 9.5px; font-weight: 600;
+            letter-spacing: .12em; background: rgba(143, 217, 189, .14); color: var(--mint);
+            border: 1px solid rgba(143, 217, 189, .28);
+        }
+        .tap-pill[hidden] { display: none; }
+        .slot-queued {
+            padding: 2px 7px; border-radius: 3px; font-size: 10px; font-weight: 600;
+            color: #f0c47a; border: 1px dashed rgba(240, 196, 122, .65);
+            background: rgba(240, 196, 122, .08); white-space: nowrap;
+        }
+        .slot-queued[hidden] { display: none; }
+        .slot-summary { margin-left: auto; font-size: 11px; color: rgba(238, 244, 240, .75); white-space: nowrap; }
+        .slot-summary b { color: #eef4f0; font-weight: 600; }
+        .slot-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(270px, 100%), 1fr)); gap: 10px; }
+        /* Pinned slot cells: the card and the FREE layer share one grid area,
+           so a cell never moves — cards fade in over it and back out, and
+           freed cells reveal FREE (or HELD for a session's next turn,
+           THROTTLED / hatch) in place. */
+        .slot { display: grid; min-height: 96px; }
+        .slot > * { grid-area: 1 / 1; min-width: 0; }
+        .slot-free[hidden] { display: none; }
+        .slot-free {
+            border: 1px dashed rgba(238, 244, 240, .10); border-radius: 6px;
+            padding: 12px 14px; min-height: 76px; display: flex; align-items: center;
+            font-family: var(--mono); font-size: 10.5px; letter-spacing: .08em;
+            color: rgba(238, 244, 240, .58);
+        }
+        .slot-free.is-throttled {
+            background: repeating-linear-gradient(-45deg, rgba(238, 244, 240, .05) 0 3px, transparent 3px 6px);
+            border-color: rgba(238, 244, 240, .08); color: rgba(238, 244, 240, .58);
+        }
+        .slot-free.is-unleased {
+            background: repeating-linear-gradient(-45deg, rgba(143, 217, 189, .16) 0 3px, rgba(143, 217, 189, .04) 3px 6px);
+            border-color: rgba(143, 217, 189, .35); color: rgba(143, 217, 189, .75);
+        }
+        /* Held cell: the session that just finished its last stream keeps the
+           slot for a short while (its next stream returns here instead of the
+           lowest free cell), then the hold lifts and it reads FREE. */
+        .slot-free.is-held {
+            border-style: solid; border-color: rgba(143, 217, 189, .30);
+            background: rgba(143, 217, 189, .06); color: rgba(238, 244, 240, .68);
+        }
+        .stream-card {
+            background: rgba(238, 244, 240, .045); border: 1px solid rgba(238, 244, 240, .11);
+            border-radius: 6px; padding: 12px 14px; font-family: var(--mono);
+        }
+        .stream-card.is-prefill { border-color: rgba(240, 196, 122, .32); }
+        .stream-card.is-decode { border-color: rgba(143, 217, 189, .28); }
+        /* Occupancy tint: the whole card warms as the stream's context
+           estimate closes on the model's context window (the hard ceiling) —
+           amber from 50%, red from 80%, no tint below. Declared after the
+           phase border rules so occupancy wins the border/background at
+           mid/high; the phase chip and status dot keep their identity. */
+        .stream-card.ctx-mid {
+            background: rgba(240, 196, 122, .07);
+            border-color: rgba(240, 196, 122, .38);
+        }
+        .stream-card.ctx-high {
+            background: rgba(224, 138, 138, .09);
+            border-color: rgba(224, 138, 138, .45);
+        }
+        .stream-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+        .stream-id { font-size: 12px; color: rgba(238, 244, 240, .88); font-weight: 600; }
+        .stream-phase {
+            padding: 2px 7px; border-radius: 3px; font-size: 9.5px; font-weight: 600;
+            letter-spacing: .1em; background: rgba(238, 244, 240, .09); color: rgba(238, 244, 240, .78);
+        }
+        .stream-phase.is-prefill { background: rgba(240, 196, 122, .16); color: #f0c47a; animation: chip-pulse 1.8s ease-in-out infinite; }
+        .stream-phase.is-decode { background: rgba(143, 217, 189, .16); color: var(--mint); }
+        @keyframes chip-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .6; } }
+        /* Per-slot state timer: stream age on cards, ticking once a second.
+           Sits at the right edge; the token ticker follows it in tap mode. */
+        .stream-timer {
+            margin-left: auto; font-size: 11px; color: rgba(238, 244, 240, .55);
+            font-variant-numeric: tabular-nums; letter-spacing: .06em;
+            white-space: nowrap; min-width: 2.2em; text-align: right;
+        }
+        .stream-ticker { margin-left: 14px; display: flex; align-items: baseline; gap: 12px; }
+        .tok-count { font-size: 20px; font-weight: 600; color: #eef4f0; font-variant-numeric: tabular-nums; line-height: 1; }
+        .tok-count small { font-size: 11px; font-weight: 500; color: rgba(238, 244, 240, .52); margin-left: 3px; }
+        .tok-rate { font-size: 13px; font-weight: 600; color: var(--mint); }
+        .prog-track {
+            position: relative; height: 6px; border-radius: 3px; overflow: hidden;
+            background: rgba(238, 244, 240, .10); margin-bottom: 8px;
+        }
+        .prog-fill { height: 100%; border-radius: 3px; background: var(--mint); transition: width 1.6s linear; }
+        .prog-fill.is-prefill {
+            width: 38%;
+            background: linear-gradient(90deg, transparent, #f0c47a, transparent);
+            animation: shimmer-slide 1.8s ease-in-out infinite;
+        }
+        .prog-fill.is-open {
+            width: 100%;
+            background: linear-gradient(90deg, rgba(143, 217, 189, .22), rgba(143, 217, 189, .75), rgba(143, 217, 189, .22));
+            background-size: 200% 100%; animation: open-flow 2.2s linear infinite;
+        }
+        /* Indeterminate without claimed phase: neutral pulse, not mint. */
+        .prog-fill.is-open.is-muted {
+            background: linear-gradient(90deg, rgba(238, 244, 240, .14), rgba(238, 244, 240, .42), rgba(238, 244, 240, .14));
+            background-size: 200% 100%; animation: open-flow 2.2s linear infinite;
+        }
+        .phase, .stream-phase { transition: background-color .3s ease, color .3s ease; }
+        @keyframes shimmer-slide { 0% { transform: translateX(-110%); } 100% { transform: translateX(280%); } }
+        @keyframes open-flow { 0% { background-position: 100% 0; } 100% { background-position: -100% 0; } }
+
+        /* Smoothness: cards/cards-swaps fade instead of snapping, state
+           changes transition, and changed values flash mint briefly. */
+        .stream-card { transition: border-color .3s ease, background-color .3s ease, opacity .24s ease, transform .24s ease; }
+        .stream-card.is-enter { animation: card-enter .32s ease-out; }
+        .stream-card.is-exit { opacity: 0; transform: scale(.985); pointer-events: none; }
+        @keyframes card-enter { from { opacity: 0; transform: translateY(6px) scale(.985); } }
+        .slot-free { transition: background-color .3s ease, border-color .3s ease, color .3s ease; }
+        .is-flash { animation: val-flash .7s ease-out; }
+        @keyframes val-flash { from { color: var(--mint); text-shadow: 0 0 9px rgba(143, 217, 189, .55); } }
+        .stream-meta {
+            display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+            font-size: 11px; color: rgba(238, 244, 240, .58);
+        }
+        .stream-meta b { color: rgba(238, 244, 240, .86); font-weight: 500; }
+        .idle-strip {
+            display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+            margin-top: 10px; font-family: var(--mono); font-size: 11px;
+            color: rgba(238, 244, 240, .45);
+        }
+        .idle-strip[hidden] { display: none; }
+        .streams-note { margin-top: 8px; font-family: var(--mono); font-size: 11px; }
+
+        /* Overarching fleet stats: recessed instrument band at the bottom. */
+        .metrics-band { background: rgba(8, 22, 19, .38); border-top: 1px solid rgba(238, 244, 240, .12); }
+        .metrics-head {
+            font-family: var(--mono); font-size: 9.5px; letter-spacing: .14em;
+            color: rgba(238, 244, 240, .45); padding: 10px 18px 8px;
+        }
+
+        .role { padding: 2px 7px; border-radius: 3px; font-size: 9.5px; letter-spacing: .1em; font-weight: 600; }
+        .role.primary { background: rgba(143,217,189,.16); color: var(--mint); }
+        .role.subagent { background: rgba(158,197,240,.14); color: #9ec5f0; }
+        .role.other { background: rgba(238,244,240,.10); color: rgba(238,244,240,.7); }
+        /* Masked session token: the first 8 hex chars of the lease router's
+           one-way hash of tenant+session — stable per session, never the
+           session id itself. Pegs a session's streams to one slot. */
+        .session-chip {
+            padding: 2px 7px; border-radius: 3px; font-size: 9.5px; letter-spacing: .1em; font-weight: 600;
+            background: rgba(238,244,240,.07); color: rgba(238,244,240,.62);
+            border: 1px solid rgba(238,244,240,.12);
+        }
+        .session-chip[hidden] { display: none; }
+        .req-chip { padding: 2px 8px; border-radius: 3px; background: rgba(238,244,240,.08); color: rgba(238,244,240,.85); }
+        .req-chip b { color: var(--mint); font-weight: 600; }
+        .idle-tag { color: rgba(238, 244, 240, .58); }
+        .status-dot { width: 7px; height: 7px; border-radius: 50%; background: rgba(238,244,240,.2); flex: none; }
+        /* Per-stream activity, told by rhythm and hue:
+           DECODE  = mint, fast heartbeat     (tokens flowing, busy card)
+           PREFILL = amber, slow ring pulse  (reading the prompt, waiting)
+           no phase reported (lease view) = neutral, slow breathe — the
+           stream is in flight but its phase is not claimed. */
+        .stream-card .status-dot { background: rgba(238,244,240,.35); }
+        .stream-card.is-decode .status-dot {
+            background: var(--mint); animation: dot-beat 1.05s ease-in-out infinite;
+        }
+        .stream-card.is-prefill .status-dot {
+            background: #f0c47a; animation: dot-ring 1.9s ease-out infinite;
+        }
+        .stream-card:not(.is-decode):not(.is-prefill) .status-dot {
+            animation: dot-breathe 2.8s ease-in-out infinite;
+        }
+        @keyframes dot-beat {
+            0%, 100% { box-shadow: 0 0 3px rgba(143, 217, 189, .45); }
+            50% { box-shadow: 0 0 10px rgba(143, 217, 189, .95); }
+        }
+        @keyframes dot-ring {
+            0% { box-shadow: 0 0 0 0 rgba(240, 196, 122, .5); }
+            75% { box-shadow: 0 0 0 6px rgba(240, 196, 122, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(240, 196, 122, 0); }
+        }
+        @keyframes dot-breathe {
+            0%, 100% { background: rgba(238, 244, 240, .22); }
+            50% { background: rgba(238, 244, 240, .55); }
+        }
+        /* Decode's open (non-determinate) track runs faster for busier look;
+           prefill keeps its own slower amber shimmer. */
+        .stream-card.is-decode .prog-fill.is-open { animation-duration: 1.3s; }
+
+        @media (prefers-reduced-motion: reduce) {
+            .live-dot, .prog-fill.is-prefill, .prog-fill.is-open,
+            .stream-card.is-enter, .is-flash,
+            .stream-card .status-dot, .stream-phase.is-prefill { animation: none !important; }
+            .prog-fill, .stream-card, .slot-free { transition: none !important; }
+            .prog-fill.is-prefill { width: 100%; opacity: .45; }
+        }
+
+        .footnote { margin-top: 14px; color: var(--steel); font-size: 12px; line-height: 1.55; max-width: 88ch; }
+        .footnote code { font-family: var(--mono); font-size: 11px; background: var(--panel); padding: 1px 5px; border-radius: 3px; }
+        .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+    </style>
+</head>
+<body>
+    <div class="wrap">
+        <div class="masthead">
+            <a class="wordmark" href="/">SPENCER <span>HEYWOOD</span></a>
+            <a class="back-link" href="/">&larr; back to spencerheywood.com</a>
+        </div>
+
+        <h1>Live Inference View</h1>
+        <p class="sub">A real-time look at the home GPU serving my local model: what every active stream is doing, whether the box is mid-prefill or mid-decode, and how fast tokens are flowing. Updates every two seconds while this tab is visible.</p>
+
+        <div class="console" id="console">
+            <div class="console-head">
+                <span class="live-dot" aria-hidden="true"></span>
+                <span id="head-label">CONNECTING&hellip;</span>
+                <span class="tap-pill" id="tap-pill" hidden>TAP</span>
+                <span class="phase" id="phase" title="Fleet-level phase from the 30s rate ring — PREFILLING when the prefill rate exceeds generation.">&ndash;</span>
+            </div>
+
+            <div class="slots-section">
+                <div class="slots-head">
+                    <span>STREAM SLOTS</span>
+                    <span class="slots-mode" id="slots-mode">LEASE VIEW &middot; FLEET-AVG RATES</span>
+                    <span class="slot-queued" id="slot-queued" hidden></span>
+                    <span class="slot-summary" id="slot-summary" aria-hidden="true"></span>
+                </div>
+                <div class="slot-grid" id="slots" role="group"
+                     aria-label="Inference stream slots: one cell per concurrent generation slot"></div>
+                <div class="idle-strip" id="idle-leases" hidden></div>
+                <div class="streams-note" id="streams-unleased" hidden></div>
+            </div>
+
+            <div class="metrics-band">
+                <div class="metrics-head">FLEET TELEMETRY &middot; AGGREGATE</div>
+                <div class="metrics" role="group" aria-label="Live inference metrics">
+                <div class="metric"><div class="label">GENERATION</div><div class="value" id="m-gen">&ndash;<small>tok/s</small></div></div>
+                <div class="metric"><div class="label">PREFILL</div><div class="value" id="m-prefill">&ndash;<small>tok/s</small></div></div>
+                <div class="metric"><div class="label">TIME TO FIRST TOKEN</div><div class="value" id="m-ttft">&ndash;<small>ms</small></div></div>
+                <div class="metric"><div class="label">MEAN TOK/S / STREAM</div><div class="value" id="m-decode">&ndash;<small>tok/s</small><small id="m-itl" hidden></small></div></div>
+                <div class="metric"><div class="label">STREAMS RUNNING</div><div class="value" id="m-running">&ndash;</div></div>
+                <div class="metric"><div class="label">QUEUED</div><div class="value" id="m-waiting">&ndash;</div></div>
+                <div class="metric"><div class="label">KV CACHE</div><div class="value" id="m-kv">&ndash;<small>%</small></div></div>
+                <div class="metric"><div class="label">PROMPT CACHE HIT</div><div class="value" id="m-cache">&ndash;<small>%</small></div></div>
+                <div class="metric"><div class="label">LEASED / CAP</div><div class="value" id="m-cap">&ndash;<small id="m-cap-floor" hidden></small></div></div>
+                <div class="metric"><div class="label">ACTIVE CONTEXT</div><div class="value" id="m-ctx">&ndash;<small>tok</small></div></div>
+                </div>
+            </div>
+        </div>
+
+        <div class="console" id="console-gw">
+            <div class="console-head">
+                <span class="live-dot" aria-hidden="true"></span>
+                GATEWAY HOST &middot; SELF-REPORTED
+            </div>
+            <div class="metrics metrics-3">
+                <div class="metric"><div class="label">HOST LOAD</div><div class="value" id="m-host-load">&ndash;<small id="m-host-load-note">of &ndash; cores</small></div></div>
+                <div class="metric"><div class="label">HOST MEMORY</div><div class="value" id="m-host-mem">&ndash;<small>%</small></div></div>
+                <div class="metric"><div class="label">GATEWAY REQUESTS</div><div class="value" id="m-host-req">&ndash;<small>/min</small></div></div>
+            </div>
+        </div>
+
+        <p class="footnote">
+            Numbers stream from the inference box&rsquo;s own metrics: request counts and KV-cache use from the serving engine, throughput / latency from its counters, and the per-stream rows from the scheduler that admits each request. Gateway-host figures are self-reported by the gateway machine itself.
+            <strong>Decode speed is a fleet-wide figure</strong> &mdash; the engine does not report per-request output rates, so each stream&rsquo;s row shows its context size, and idle leases show their idle seconds, instead. Session identifiers are never published: sessions appear as short opaque tokens derived from a one-way hash (the router&rsquo;s tenant+session hash, never the real session id), and streams as short request ids. A session&rsquo;s slot is held for it between turns &mdash; shown as <span style="color:rgba(143,217,189,.75)">HELD</span> with a countdown to release &mdash; so its next stream takes the same slot instead of sliding to the lowest free one.
+            <span id="foot-status"></span>
+        </p>
+        <span id="a11y" class="sr-only" aria-live="polite"></span>
+    </div>
+    <script src="./live.js?v=20261206m"></script>
+</body>
+</html>

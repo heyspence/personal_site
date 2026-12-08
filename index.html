@@ -42,7 +42,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="./index.css?v=20261112-personal">
+    <link rel="stylesheet" href="./index.css?v=20261206">
 </head>
 <body>
     <div class="body-container">
@@ -51,6 +51,7 @@
             <a class="wordmark" href="#top" aria-label="Spencer Heywood home">SPENCER <span id="last-name">HEYWOOD</span></a>
             <nav class="site-nav" aria-label="Primary navigation">
                 <a href="#lab-stats-title">Live stats</a>
+                <a href="/live">Live view</a>
                 <a href="#experience-title">Experience</a>
                 <a href="#ai-title">Systems work</a>
                 <a href="#contact-title">Contact</a>
@@ -121,6 +122,22 @@
                             </div>
                         </div>
                         <p class="telemetry-caption">Lifetime tokens through the lab&rsquo;s gateway &mdash; served locally first, with overflow to hosted APIs when the box saturates. Ask the model below and watch the counter move.</p>
+                    </div>
+
+                    <!-- Live pulse band: own full-width row of the console panel
+                         (not a grid child of .lab-telemetry — see index.css note). -->
+                    <div class="live-strip" id="live-strip" hidden aria-label="Live inference pulse">
+                        <span class="live-strip-status">
+                            <span class="live-strip-label">LIVE PULSE</span>
+                            <span class="live-strip-phase" id="live-phase">&ndash;</span>
+                        </span>
+                        <div class="live-strip-metrics">
+                            <span class="live-strip-item"><b id="live-gen">&ndash;</b>&#8201;tok/s generating</span>
+                            <span class="live-strip-item"><b id="live-decode">&ndash;</b>&#8201;tok/s decode</span>
+                            <span class="live-strip-item"><b id="live-ttft">&ndash;</b>&#8201;ms first token</span>
+                        </div>
+                        <span class="live-strip-idle">Standing by &mdash; live throughput appears when a generation runs</span>
+                        <a class="live-strip-link" href="/live">full live view &rarr;</a>
                     </div>
 
                     <!-- ============================ SYSTEM ECONOMICS ============================ -->
