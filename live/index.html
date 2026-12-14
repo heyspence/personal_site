@@ -363,6 +363,11 @@
             </div>
         </div>
 
+        <!-- 3D printer status card. Self-contained: builds itself and polls
+             /live/printer-status.json entirely inside printer-card.js; a printer
+             outage leaves this section showing OFFLINE and nothing else. -->
+        <div id="printer-card-root"></div>
+
         <p class="footnote">
             Numbers stream from the inference box&rsquo;s own metrics: request counts and KV-cache use from the serving engine, throughput / latency from its counters, and the per-stream rows from the scheduler that admits each request. Gateway-host figures are self-reported by the gateway machine itself.
             <strong>Decode speed is a fleet-wide figure</strong> &mdash; the engine does not report per-request output rates, so each stream&rsquo;s row shows its context size, and idle leases show their idle seconds, instead. Session identifiers are never published: sessions appear as short opaque tokens derived from a one-way hash (the router&rsquo;s tenant+session hash, never the real session id), and streams as short request ids. A session&rsquo;s slot is held for it between turns &mdash; shown as <span style="color:rgba(143,217,189,.75)">HELD</span> with a countdown to release &mdash; so its next stream takes the same slot instead of sliding to the lowest free one.
@@ -371,5 +376,6 @@
         <span id="a11y" class="sr-only" aria-live="polite"></span>
     </div>
     <script src="./live.js?v=20261206m"></script>
+    <script src="./printer-card.js?v=1"></script>
 </body>
 </html>

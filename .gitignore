@@ -10,3 +10,7 @@ inflight.json.tmp
 # Compiled Landlock/seccomp wrapper for the personal assistant's run_code tool
 # (rebuilt from server/sandbox-exec.c on startup).
 server/sandbox-exec
+
+# Written every few seconds by printfarm.service (3D printer status card on /live).
+live/printer-status.json
+live/printer-status.json.tmp
